@@ -668,6 +668,43 @@ public class TicketApiTests : ApiTest
     }
 
     [Test]
+    public async Task ConcurrentCommentsAreBothPersistedAndCounted()
+    {
+        var ticket = await Data.CreateAsync(TicketData.NewTicket());
+        var firstTask = Api.AddCommentAsync(ticket.Id, "Customer supplied logs.");
+        var secondTask = Api.AddCommentAsync(ticket.Id, "Support started investigation.");
+        using var firstResponse = await firstTask;
+        using var secondResponse = await secondTask;
+        Assert.That(firstResponse.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        Assert.That(secondResponse.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        var first = await firstResponse.Content.ReadFromJsonAsync<CommentResponse>()
+            ?? throw new AssertionException("First comment response was empty.");
+        var second = await secondResponse.Content.ReadFromJsonAsync<CommentResponse>()
+            ?? throw new AssertionException("Second comment response was empty.");
+        Assert.That(first.Id, Is.Not.EqualTo(Guid.Empty));
+        Assert.That(second.Id, Is.Not.EqualTo(Guid.Empty).And.Not.EqualTo(first.Id));
+
+        using var listResponse = await Api.GetCommentsAsync(ticket.Id);
+        Assert.That(listResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var comments = await listResponse.Content.ReadFromJsonAsync<List<CommentResponse>>()
+            ?? throw new AssertionException("Comments response was empty.");
+        Assert.That(comments.Select(comment => (comment.Id, comment.Body)),
+            Is.EquivalentTo(new[]
+            {
+                (first.Id, "Customer supplied logs."),
+                (second.Id, "Support started investigation.")
+            }));
+
+        using var ticketResponse = await Api.GetAsync(ticket.Id);
+        Assert.That(ticketResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var saved = await ticketResponse.Content.ReadFromJsonAsync<TicketResponse>()
+            ?? throw new AssertionException("Ticket response was empty.");
+        Assert.That(saved.CommentCount, Is.EqualTo(2));
+        var database = new TicketDatabase(Settings.DatabaseConnection);
+        Assert.That(await database.CountCommentsAsync(ticket.Id), Is.EqualTo(2));
+    }
+
+    [Test]
     public async Task TicketReportsItsCommentCount()
     {
         var ticket = await Data.CreateAsync(TicketData.NewTicket());
