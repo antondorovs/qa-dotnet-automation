@@ -190,6 +190,58 @@ public class TicketApiTests : ApiTest
         }
     }
 
+    [TestCase(1, 0, "Low")]
+    [TestCase(120, 2000, "High")]
+    public async Task UpdatingResolvedTicketAcceptsLengthBoundariesWithoutReopeningIt(
+        int titleLength, int descriptionLength, string priority)
+    {
+        var original = await Data.CreateAsync(TicketData.NewTicket());
+        using var started = await Api.ChangeStatusAsync(original.Id, "InProgress");
+        Assert.That(started.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        using var resolved = await Api.ChangeStatusAsync(original.Id, "Resolved");
+        Assert.That(resolved.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        using var commentResponse = await Api.AddCommentAsync(original.Id, "Resolution details.");
+        Assert.That(commentResponse.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        var comment = await commentResponse.Content.ReadFromJsonAsync<CommentResponse>()
+            ?? throw new AssertionException("Comment response was empty.");
+        var title = new string('t', titleLength);
+        var description = new string('d', descriptionLength);
+        var update = new CreateTicketRequest
+        {
+            Title = $" \t{title}\r\n ",
+            Description = description,
+            Priority = priority
+        };
+
+        using var response = await Api.UpdateAsync(original.Id, update);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var updated = await response.Content.ReadFromJsonAsync<TicketResponse>()
+            ?? throw new AssertionException("Update response was empty.");
+        using var savedResponse = await Api.GetAsync(original.Id);
+        Assert.That(savedResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var saved = await savedResponse.Content.ReadFromJsonAsync<TicketResponse>()
+            ?? throw new AssertionException("Get response was empty.");
+        using var commentsResponse = await Api.GetCommentsAsync(original.Id);
+        Assert.That(commentsResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var comments = await commentsResponse.Content.ReadFromJsonAsync<List<CommentResponse>>()
+            ?? throw new AssertionException("Comments response was empty.");
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var ticket in new[] { updated, saved })
+            {
+                Assert.That(ticket.Id, Is.EqualTo(original.Id));
+                Assert.That(ticket.Title, Is.EqualTo(title));
+                Assert.That(ticket.Description, Is.EqualTo(description));
+                Assert.That(ticket.Priority, Is.EqualTo(priority));
+                Assert.That(ticket.Status, Is.EqualTo("Resolved"));
+                Assert.That(ticket.CreatedAt, Is.EqualTo(original.CreatedAt));
+                Assert.That(ticket.CommentCount, Is.EqualTo(1));
+            }
+            Assert.That(comments.Select(item => (item.Id, item.Body, item.CreatedAt)),
+                Is.EqualTo(new[] { (comment.Id, comment.Body, comment.CreatedAt) }));
+        }
+    }
+
     [TestCase("title", "Title must contain 1 to 120 characters.")]
     [TestCase("description", "Description must contain at most 2000 characters.")]
     [TestCase("priority", "Priority must be Low, Normal or High.")]
