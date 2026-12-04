@@ -694,6 +694,58 @@ public class TicketApiTests : ApiTest
     }
 
     [Test]
+    public async Task ConcurrentDeletesRemoveTicketAndDiscussionOnlyOnce()
+    {
+        var ticket = await Data.CreateAsync(TicketData.NewTicket());
+        var other = await Data.CreateAsync(TicketData.NewTicket());
+        using var removed = await Api.AddCommentAsync(ticket.Id, "Discussion to delete.");
+        using var retained = await Api.AddCommentAsync(other.Id, "Independent discussion.");
+        Assert.That(removed.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        Assert.That(retained.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        var retainedComment = await retained.Content.ReadFromJsonAsync<CommentResponse>()
+            ?? throw new AssertionException("Retained comment response was empty.");
+
+        var firstTask = Api.DeleteAsync(ticket.Id);
+        var secondTask = Api.DeleteAsync(ticket.Id);
+        using var first = await firstTask;
+        using var second = await secondTask;
+        Assert.That(new[] { first.StatusCode, second.StatusCode },
+            Is.EquivalentTo(new[] { HttpStatusCode.NoContent, HttpStatusCode.NotFound }));
+        var rejected = first.StatusCode == HttpStatusCode.NotFound ? first : second;
+        using var error = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync());
+        Assert.That(error.RootElement.GetProperty("error").GetString(), Is.EqualTo("Ticket not found."));
+        using var missing = await Api.GetAsync(ticket.Id);
+        using var missingComments = await Api.GetCommentsAsync(ticket.Id);
+        Assert.That(missing.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(missingComments.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+
+        using var otherResponse = await Api.GetAsync(other.Id);
+        Assert.That(otherResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var saved = await otherResponse.Content.ReadFromJsonAsync<TicketResponse>()
+            ?? throw new AssertionException("Other ticket response was empty.");
+        using var commentsResponse = await Api.GetCommentsAsync(other.Id);
+        Assert.That(commentsResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var comments = await commentsResponse.Content.ReadFromJsonAsync<List<CommentResponse>>()
+            ?? throw new AssertionException("Other comments response was empty.");
+        var database = new TicketDatabase(Settings.DatabaseConnection);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(saved.Id, Is.EqualTo(other.Id));
+            Assert.That(saved.Title, Is.EqualTo(other.Title));
+            Assert.That(saved.Description, Is.EqualTo(other.Description));
+            Assert.That(saved.Priority, Is.EqualTo(other.Priority));
+            Assert.That(saved.Status, Is.EqualTo(other.Status));
+            Assert.That(saved.CreatedAt, Is.EqualTo(other.CreatedAt));
+            Assert.That(saved.CommentCount, Is.EqualTo(1));
+            Assert.That(comments.Select(comment => (comment.Id, comment.Body, comment.CreatedAt)),
+                Is.EqualTo(new[] { (retainedComment.Id, retainedComment.Body, retainedComment.CreatedAt) }));
+            Assert.That(await database.GetStatusAsync(ticket.Id), Is.Null);
+            Assert.That(await database.CountCommentsAsync(ticket.Id), Is.Zero);
+            Assert.That(await database.CountCommentsAsync(other.Id), Is.EqualTo(1));
+        }
+    }
+
+    [Test]
     public async Task CommentingOnDeletedTicketDoesNotCreateOrphanComments()
     {
         var ticket = await Data.CreateAsync(TicketData.NewTicket());
