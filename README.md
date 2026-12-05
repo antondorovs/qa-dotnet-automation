@@ -1,8 +1,8 @@
 # QA .NET Workflows
 
 C# automation for Support Desk: prepare tickets through API, act in the browser,
-verify saved state through API and PostgreSQL. The suite has 80 scenarios:
-51 API, 3 UI and 26 mixed workflows. Chromium is the default browser; tests run sequentially without retries.
+verify saved state through API and PostgreSQL. The suite has 81 scenarios:
+52 API, 3 UI and 26 mixed workflows. Chromium is the default browser; tests run sequentially without retries.
 
 ## Stack and structure
 
@@ -38,6 +38,8 @@ Deleting a ticket removes its comments from PostgreSQL while preserving other ti
 Concurrent deletes return one `204` and one `404`, remove the target discussion and preserve another ticket's data.
 Changing a deleted ticket's status returns `404` without recreating it or changing another ticket's discussion.
 Ticket search checks titles and descriptions. Search, priority and status filters are
+checked again after editing: old search matches and priorities disappear while the
+new selection retains the ticket's identity, workflow and discussion. Filters are
 case-insensitive and ignore surrounding spaces. The API can order matching tickets by
 priority, placing urgent work first, by their natural workflow stage, or by creation time.
 The browser interface exposes Title, Priority, Status, Most comments, Newest and Oldest

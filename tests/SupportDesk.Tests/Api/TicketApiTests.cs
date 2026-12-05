@@ -540,6 +540,62 @@ public class TicketApiTests : ApiTest
     }
 
     [Test]
+    public async Task EditingTicketUpdatesSearchAndPriorityFilterMembership()
+    {
+        var oldMarker = $"Before {Guid.NewGuid():N}";
+        var newMarker = $"After {Guid.NewGuid():N}";
+        var request = TicketData.NewTicket("Low");
+        request.Title = oldMarker;
+        request.Description = oldMarker;
+        var original = await Data.CreateAsync(request);
+        using var started = await Api.ChangeStatusAsync(original.Id, "InProgress");
+        Assert.That(started.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        using var commentResponse = await Api.AddCommentAsync(original.Id, "Existing investigation.");
+        Assert.That(commentResponse.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        var comment = await commentResponse.Content.ReadFromJsonAsync<CommentResponse>()
+            ?? throw new AssertionException("Comment response was empty.");
+        using var initialResponse = await Api.ListAsync(oldMarker, "Low", "InProgress");
+        Assert.That(initialResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var initial = await initialResponse.Content.ReadFromJsonAsync<List<TicketResponse>>()
+            ?? throw new AssertionException("Initial list response was empty.");
+        Assert.That(initial.Select(ticket => ticket.Id), Is.EqualTo(new[] { original.Id }));
+
+        var update = new CreateTicketRequest { Title = newMarker, Description = newMarker, Priority = "High" };
+        using var updated = await Api.UpdateAsync(original.Id, update);
+        Assert.That(updated.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        foreach (var filter in new[] { (oldMarker, ""), (newMarker, "Low") })
+        {
+            using var excludedResponse = await Api.ListAsync(filter.Item1, filter.Item2, "InProgress");
+            Assert.That(excludedResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            var excluded = await excludedResponse.Content.ReadFromJsonAsync<List<TicketResponse>>()
+                ?? throw new AssertionException("Excluded list response was empty.");
+            Assert.That(excluded, Is.Empty);
+        }
+
+        using var currentResponse = await Api.ListAsync(newMarker, "High", "InProgress");
+        Assert.That(currentResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var current = await currentResponse.Content.ReadFromJsonAsync<List<TicketResponse>>()
+            ?? throw new AssertionException("Current list response was empty.");
+        Assert.That(current, Has.Count.EqualTo(1));
+        using var commentsResponse = await Api.GetCommentsAsync(original.Id);
+        Assert.That(commentsResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var comments = await commentsResponse.Content.ReadFromJsonAsync<List<CommentResponse>>()
+            ?? throw new AssertionException("Comments response was empty.");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(current[0].Id, Is.EqualTo(original.Id));
+            Assert.That(current[0].Title, Is.EqualTo(newMarker));
+            Assert.That(current[0].Description, Is.EqualTo(newMarker));
+            Assert.That(current[0].Priority, Is.EqualTo("High"));
+            Assert.That(current[0].Status, Is.EqualTo("InProgress"));
+            Assert.That(current[0].CreatedAt, Is.EqualTo(original.CreatedAt));
+            Assert.That(current[0].CommentCount, Is.EqualTo(1));
+            Assert.That(comments.Select(item => (item.Id, item.Body, item.CreatedAt)),
+                Is.EqualTo(new[] { (comment.Id, comment.Body, comment.CreatedAt) }));
+        }
+    }
+
+    [Test]
     public async Task SearchMatchesDescriptionsAcrossCaseAndTrimsTheQuery()
     {
         var marker = $"Shipment {Guid.NewGuid():N}";
