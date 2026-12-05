@@ -1,8 +1,8 @@
 # QA .NET Workflows
 
 C# automation for Support Desk: prepare tickets through API, act in the browser,
-verify saved state through API and PostgreSQL. The suite has 78 scenarios:
-49 API, 3 UI and 26 mixed workflows. Chromium is the default browser; tests run sequentially without retries.
+verify saved state through API and PostgreSQL. The suite has 80 scenarios:
+51 API, 3 UI and 26 mixed workflows. Chromium is the default browser; tests run sequentially without retries.
 
 ## Stack and structure
 
@@ -27,6 +27,8 @@ are checked for preservation of ticket fields and the existing discussion.
 Concurrent duplicate requests for either allowed status change produce one success
 and one conflict; API and PostgreSQL checks confirm the final status and comment count.
 Invalid input returns `400` with field errors and must not insert a row.
+Creation checks reject a 121-character title and a 2001-character description,
+confirming the rejected ticket is absent from both search results and PostgreSQL.
 Invalid ticket updates return field errors and preserve all previously saved ticket fields.
 Valid updates trim the title and description while preserving the ticket's identity,
 creation time, workflow status and existing discussion.
