@@ -509,6 +509,58 @@ public class TicketApiTests : ApiTest
     }
 
     [Test]
+    public async Task StatusFiltersFollowTicketThroughTheWholeWorkflow()
+    {
+        var original = await Data.CreateAsync(TicketData.NewTicket("High"));
+        using var commentResponse = await Api.AddCommentAsync(original.Id, "Investigation and resolution notes.");
+        Assert.That(commentResponse.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        var comment = await commentResponse.Content.ReadFromJsonAsync<CommentResponse>()
+            ?? throw new AssertionException("Comment response was empty.");
+        var statuses = new[] { "Open", "InProgress", "Resolved" };
+        var database = new TicketDatabase(Settings.DatabaseConnection);
+        foreach (var currentStatus in statuses)
+        {
+            if (currentStatus != "Open")
+            {
+                using var changed = await Api.ChangeStatusAsync(original.Id, currentStatus);
+                Assert.That(changed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            }
+            foreach (var filterStatus in statuses)
+            {
+                using var response = await Api.ListAsync(original.Title, "High", filterStatus);
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+                var matches = await response.Content.ReadFromJsonAsync<List<TicketResponse>>()
+                    ?? throw new AssertionException("Filtered list response was empty.");
+                if (filterStatus != currentStatus)
+                {
+                    Assert.That(matches, Is.Empty, $"Ticket in {currentStatus} must not match {filterStatus}.");
+                    continue;
+                }
+                Assert.That(matches, Has.Count.EqualTo(1));
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(matches[0].Id, Is.EqualTo(original.Id));
+                    Assert.That(matches[0].Title, Is.EqualTo(original.Title));
+                    Assert.That(matches[0].Description, Is.EqualTo(original.Description));
+                    Assert.That(matches[0].Priority, Is.EqualTo(original.Priority));
+                    Assert.That(matches[0].Status, Is.EqualTo(currentStatus));
+                    Assert.That(matches[0].CreatedAt, Is.EqualTo(original.CreatedAt));
+                    Assert.That(matches[0].CommentCount, Is.EqualTo(1));
+                }
+            }
+            Assert.That(await database.GetStatusAsync(original.Id), Is.EqualTo(currentStatus));
+            Assert.That(await database.CountCommentsAsync(original.Id), Is.EqualTo(1));
+        }
+
+        using var commentsResponse = await Api.GetCommentsAsync(original.Id);
+        Assert.That(commentsResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var comments = await commentsResponse.Content.ReadFromJsonAsync<List<CommentResponse>>()
+            ?? throw new AssertionException("Comments response was empty.");
+        Assert.That(comments.Select(item => (item.Id, item.Body, item.CreatedAt)),
+            Is.EqualTo(new[] { (comment.Id, comment.Body, comment.CreatedAt) }));
+    }
+
+    [Test]
     public async Task ListRequiresTicketsToMatchAllActiveFilters()
     {
         var marker = $"Combined filters {Guid.NewGuid():N}";
