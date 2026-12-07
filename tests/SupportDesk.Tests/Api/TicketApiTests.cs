@@ -140,6 +140,43 @@ public class TicketApiTests : ApiTest
         Assert.That(await database.CountByDescriptionAsync(request.Description), Is.Zero);
     }
 
+    [TestCase("title", "Title must contain 1 to 120 characters.")]
+    [TestCase("description", "Description must contain at most 2000 characters.")]
+    [TestCase("priority", "Priority must be Low, Normal or High.")]
+    public async Task NullTicketFieldIsRejectedWithoutInsertingARow(string field, string message)
+    {
+        var marker = $"Null field {Guid.NewGuid():N}";
+        var request = new CreateTicketRequest { Title = marker, Description = marker, Priority = "Normal" };
+        switch (field)
+        {
+            case "title": request.Title = null!; break;
+            case "description": request.Description = null!; break;
+            case "priority": request.Priority = null!; break;
+        }
+        using var response = await Api.CreateAsync(request);
+        if (response.IsSuccessStatusCode)
+        {
+            var unexpected = await response.Content.ReadFromJsonAsync<TicketResponse>();
+            if (unexpected is not null)
+            {
+                Data.Track(unexpected.Id);
+            }
+        }
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        using var error = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.That(error.RootElement.GetProperty("errors").GetProperty(field)[0].GetString(), Is.EqualTo(message));
+        using var listResponse = await Api.ListAsync(marker, "", "");
+        Assert.That(listResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var matches = await listResponse.Content.ReadFromJsonAsync<List<TicketResponse>>()
+            ?? throw new AssertionException("List response was empty.");
+        Assert.That(matches, Is.Empty);
+        var database = new TicketDatabase(Settings.DatabaseConnection);
+        var count = field == "title"
+            ? await database.CountByDescriptionAsync(marker)
+            : await database.CountByTitleAsync(marker);
+        Assert.That(count, Is.Zero);
+    }
+
     [TestCase(121, 100, "title", "Title must contain 1 to 120 characters.")]
     [TestCase(100, 2001, "description", "Description must contain at most 2000 characters.")]
     public async Task OversizedTicketIsRejectedWithoutInsertingARow(

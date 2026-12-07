@@ -24,6 +24,15 @@ public class TicketDatabase
         return (long)(await command.ExecuteScalarAsync() ?? throw new InvalidOperationException("Count returned no value."));
     }
 
+    public async Task<long> CountByTitleAsync(string title)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("SELECT count(*) FROM tickets WHERE title = $1", connection);
+        command.Parameters.AddWithValue(title);
+        return (long)(await command.ExecuteScalarAsync() ?? throw new InvalidOperationException("Count returned no value."));
+    }
+
     public async Task<string?> GetStatusAsync(Guid id)
     {
         await using var connection = new NpgsqlConnection(connectionString);
