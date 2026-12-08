@@ -312,23 +312,32 @@ public class TicketApiTests : ApiTest
         }
     }
 
-    [TestCase("title", "Title must contain 1 to 120 characters.")]
-    [TestCase("description", "Description must contain at most 2000 characters.")]
-    [TestCase("priority", "Priority must be Low, Normal or High.")]
-    public async Task InvalidUpdatePreservesTheSavedTicket(string field, string message)
+    [TestCase("title", "Title must contain 1 to 120 characters.", false)]
+    [TestCase("description", "Description must contain at most 2000 characters.", false)]
+    [TestCase("priority", "Priority must be Low, Normal or High.", false)]
+    [TestCase("title", "Title must contain 1 to 120 characters.", true)]
+    [TestCase("description", "Description must contain at most 2000 characters.", true)]
+    [TestCase("priority", "Priority must be Low, Normal or High.", true)]
+    public async Task InvalidUpdatePreservesTheSavedTicket(string field, string message, bool nullValue)
     {
         var original = await Data.CreateAsync(TicketData.NewTicket("Low"));
+        using var started = await Api.ChangeStatusAsync(original.Id, "InProgress");
+        Assert.That(started.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        using var commentResponse = await Api.AddCommentAsync(original.Id, "Existing investigation must survive invalid edits.");
+        Assert.That(commentResponse.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        var comment = await commentResponse.Content.ReadFromJsonAsync<CommentResponse>()
+            ?? throw new AssertionException("Comment response was empty.");
         var update = TicketData.NewTicket("High");
         switch (field)
         {
             case "title":
-                update.Title = new string('x', 121);
+                update.Title = nullValue ? null! : new string('x', 121);
                 break;
             case "description":
-                update.Description = new string('x', 2001);
+                update.Description = nullValue ? null! : new string('x', 2001);
                 break;
             case "priority":
-                update.Priority = "Urgent";
+                update.Priority = nullValue ? null! : "Urgent";
                 break;
         }
 
@@ -348,10 +357,19 @@ public class TicketApiTests : ApiTest
             Assert.That(saved.Title, Is.EqualTo(original.Title));
             Assert.That(saved.Description, Is.EqualTo(original.Description));
             Assert.That(saved.Priority, Is.EqualTo(original.Priority));
-            Assert.That(saved.Status, Is.EqualTo(original.Status));
+            Assert.That(saved.Status, Is.EqualTo("InProgress"));
             Assert.That(saved.CreatedAt, Is.EqualTo(original.CreatedAt));
-            Assert.That(saved.CommentCount, Is.EqualTo(original.CommentCount));
+            Assert.That(saved.CommentCount, Is.EqualTo(1));
         }
+        using var commentsResponse = await Api.GetCommentsAsync(original.Id);
+        Assert.That(commentsResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var comments = await commentsResponse.Content.ReadFromJsonAsync<List<CommentResponse>>()
+            ?? throw new AssertionException("Comments response was empty.");
+        Assert.That(comments.Select(item => (item.Id, item.Body, item.CreatedAt)),
+            Is.EqualTo(new[] { (comment.Id, comment.Body, comment.CreatedAt) }));
+        var database = new TicketDatabase(Settings.DatabaseConnection);
+        Assert.That(await database.GetStatusAsync(original.Id), Is.EqualTo("InProgress"));
+        Assert.That(await database.CountCommentsAsync(original.Id), Is.EqualTo(1));
     }
 
     [Test]
