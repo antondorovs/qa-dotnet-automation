@@ -6,6 +6,7 @@ const localDateTimeFormatter = new Intl.DateTimeFormat(undefined, {
 let currentTicket = null;
 let editingId = null;
 let ticketListRequestId = 0;
+let ticketDetailRequestId = 0;
 
 async function request(path, options = {}) {
   const response = await fetch(path, {
@@ -95,7 +96,10 @@ function openForm(ticket = null) {
 }
 
 async function loadDetail(id) {
+  const requestId = ++ticketDetailRequestId;
   const ticket = await request(`/api/tickets/${id}`);
+  if (requestId !== ticketDetailRequestId || location.hash !== `#tickets/${id}`)
+    return;
   if (currentTicket?.id !== ticket.id) byId("comment-body").value = "";
   currentTicket = ticket;
   byId("detail-title").textContent = currentTicket.title;
@@ -110,6 +114,8 @@ async function loadDetail(id) {
   byId("start-work").hidden = currentTicket.status !== "Open";
   byId("resolve").hidden = currentTicket.status !== "InProgress";
   await loadComments();
+  if (requestId !== ticketDetailRequestId || location.hash !== `#tickets/${id}`)
+    return;
   showView("detail");
 }
 

@@ -160,6 +160,50 @@ public class TicketActionTests : UiTest
     }
 
     [Test]
+    public async Task SlowPreviousDetailCannotReplaceTheLatestTicket()
+    {
+        var first = await Data.CreateAsync(TicketData.NewTicket("Low"));
+        var latest = await Data.CreateAsync(TicketData.NewTicket("High"));
+        using var comment = await Api.AddCommentAsync(latest.Id, "Notes for the latest ticket.");
+        Assert.That(comment.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        await Tickets.OpenAsync();
+        await Expect(Tickets.TicketLink(first.Title)).ToBeVisibleAsync();
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Page.RouteAsync($"**/api/tickets/{first.Id}", async route =>
+        {
+            var response = await route.FetchAsync();
+            held.TrySetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            await route.FulfillAsync(new() { Response = response });
+            delivered.TrySetResult();
+        });
+        try
+        {
+            await Tickets.TicketLink(first.Title).ClickAsync();
+            await held.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await Tickets.TicketLink(latest.Title).ClickAsync();
+            await Expect(Details.Heading).ToHaveTextAsync(latest.Title);
+            const string draft = "Draft for the latest ticket.";
+            await Details.CommentInput.FillAsync(draft);
+            release.TrySetResult();
+            await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await Page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+
+            await Expect(Page).ToHaveURLAsync($"{Settings.BaseUrl}/#tickets/{latest.Id}");
+            await Expect(Details.Heading).ToHaveTextAsync(latest.Title);
+            await Expect(Details.Priority).ToHaveTextAsync("High");
+            await Expect(Details.Comments).ToHaveTextAsync(new[] { "Notes for the latest ticket." });
+            await Expect(Details.CommentInput).ToHaveValueAsync(draft);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Test]
     public async Task StartingWorkPreservesTheCurrentCommentDraft()
     {
         var ticket = await Data.CreateAsync(TicketData.NewTicket());
