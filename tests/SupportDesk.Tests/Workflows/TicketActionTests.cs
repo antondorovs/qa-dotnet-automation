@@ -159,8 +159,9 @@ public class TicketActionTests : UiTest
         await Expect(Details.CommentsHeading).ToHaveTextAsync("Comments (0)");
     }
 
-    [Test]
-    public async Task SlowPreviousDetailCannotReplaceTheLatestTicket()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task SlowPreviousDetailCannotReplaceTheLatestTicket(bool fails)
     {
         var first = await Data.CreateAsync(TicketData.NewTicket("Low"));
         var latest = await Data.CreateAsync(TicketData.NewTicket("High"));
@@ -176,7 +177,10 @@ public class TicketActionTests : UiTest
             var response = await route.FetchAsync();
             held.TrySetResult();
             await release.Task.WaitAsync(TimeSpan.FromSeconds(15));
-            await route.FulfillAsync(new() { Response = response });
+            if (fails)
+                await route.FulfillAsync(new() { Status = 503, ContentType = "application/json", Body = "{\"error\":\"Previous ticket failed.\"}" });
+            else
+                await route.FulfillAsync(new() { Response = response });
             delivered.TrySetResult();
         });
         try
@@ -196,11 +200,79 @@ public class TicketActionTests : UiTest
             await Expect(Details.Priority).ToHaveTextAsync("High");
             await Expect(Details.Comments).ToHaveTextAsync(new[] { "Notes for the latest ticket." });
             await Expect(Details.CommentInput).ToHaveValueAsync(draft);
+            await Expect(Page.GetByRole(AriaRole.Alert)).ToBeHiddenAsync();
         }
         finally
         {
             release.TrySetResult();
         }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task SlowPreviousCommentsCannotChangeTheLatestTicket(bool fails)
+    {
+        var first = await Data.CreateAsync(TicketData.NewTicket("Low"));
+        var latest = await Data.CreateAsync(TicketData.NewTicket("High"));
+        using var firstComment = await Api.AddCommentAsync(first.Id, "Previous ticket notes.");
+        using var latestComment = await Api.AddCommentAsync(latest.Id, "Latest ticket notes.");
+        Assert.That(firstComment.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        Assert.That(latestComment.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        await Tickets.OpenAsync();
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Page.RouteAsync($"**/api/tickets/{first.Id}/comments", async route =>
+        {
+            var response = await route.FetchAsync();
+            held.TrySetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            if (fails)
+                await route.FulfillAsync(new() { Status = 503, ContentType = "application/json", Body = "{\"error\":\"Previous comments failed.\"}" });
+            else
+                await route.FulfillAsync(new() { Response = response });
+            delivered.TrySetResult();
+        });
+        try
+        {
+            await Tickets.TicketLink(first.Title).ClickAsync();
+            await held.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await Tickets.TicketLink(latest.Title).ClickAsync();
+            await Expect(Details.Heading).ToHaveTextAsync(latest.Title);
+            await Details.CommentInput.FillAsync("Current draft.");
+            release.TrySetResult();
+            await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await Page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+
+            await Expect(Details.Heading).ToHaveTextAsync(latest.Title);
+            await Expect(Details.Comments).ToHaveTextAsync(new[] { "Latest ticket notes." });
+            await Expect(Details.CommentInput).ToHaveValueAsync("Current draft.");
+            await Expect(Page.GetByRole(AriaRole.Alert)).ToBeHiddenAsync();
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task LatestTicketLoadingErrorRemainsVisible(bool comments)
+    {
+        var ticket = await Data.CreateAsync(TicketData.NewTicket());
+        await Tickets.OpenAsync();
+        var path = $"**/api/tickets/{ticket.Id}" + (comments ? "/comments" : "");
+        await Page.RouteAsync(path, route => route.FulfillAsync(new()
+        {
+            Status = 503,
+            ContentType = "application/json",
+            Body = "{\"error\":\"Latest ticket request failed.\"}"
+        }));
+
+        await Tickets.TicketLink(ticket.Title).ClickAsync();
+
+        await Expect(Page.GetByRole(AriaRole.Alert)).ToHaveTextAsync("Latest ticket request failed.");
+        await Expect(Page.GetByRole(AriaRole.Alert)).ToBeVisibleAsync();
     }
 
     [Test]

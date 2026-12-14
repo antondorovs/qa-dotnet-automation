@@ -95,11 +95,22 @@ function openForm(ticket = null) {
   showView("form");
 }
 
+function isCurrentDetail(id, requestId) {
+  return (
+    requestId === ticketDetailRequestId && location.hash === `#tickets/${id}`
+  );
+}
+
 async function loadDetail(id) {
   const requestId = ++ticketDetailRequestId;
-  const ticket = await request(`/api/tickets/${id}`);
-  if (requestId !== ticketDetailRequestId || location.hash !== `#tickets/${id}`)
-    return;
+  let ticket;
+  try {
+    ticket = await request(`/api/tickets/${id}`);
+  } catch (error) {
+    if (!isCurrentDetail(id, requestId)) return;
+    throw error;
+  }
+  if (!isCurrentDetail(id, requestId)) return;
   if (currentTicket?.id !== ticket.id) byId("comment-body").value = "";
   currentTicket = ticket;
   byId("detail-title").textContent = currentTicket.title;
@@ -113,14 +124,23 @@ async function loadDetail(id) {
   );
   byId("start-work").hidden = currentTicket.status !== "Open";
   byId("resolve").hidden = currentTicket.status !== "InProgress";
-  await loadComments();
-  if (requestId !== ticketDetailRequestId || location.hash !== `#tickets/${id}`)
-    return;
+  await loadComments(id, requestId);
+  if (!isCurrentDetail(id, requestId)) return;
   showView("detail");
 }
 
-async function loadComments() {
-  const comments = await request(`/api/tickets/${currentTicket.id}/comments`);
+async function loadComments(
+  id = currentTicket.id,
+  requestId = ticketDetailRequestId,
+) {
+  let comments;
+  try {
+    comments = await request(`/api/tickets/${id}/comments`);
+  } catch (error) {
+    if (!isCurrentDetail(id, requestId)) return;
+    throw error;
+  }
+  if (!isCurrentDetail(id, requestId)) return;
   byId("comments-heading").textContent = `Comments (${comments.length})`;
   byId("comments").replaceChildren();
   for (const comment of comments) {
