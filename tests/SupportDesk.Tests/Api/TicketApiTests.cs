@@ -55,6 +55,56 @@ public class TicketApiTests : ApiTest
         }
     }
 
+    [TestCase("Open", "InProgress")]
+    [TestCase("InProgress", "Resolved")]
+    public async Task ConcurrentEditingAndStatusChangePreserveBothResults(string initialStatus, string nextStatus)
+    {
+        var ticket = await Data.CreateAsync(TicketData.NewTicket("Low"));
+        if (initialStatus == "InProgress")
+        {
+            using var started = await Api.ChangeStatusAsync(ticket.Id, initialStatus);
+            Assert.That(started.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        }
+        using var commentResponse = await Api.AddCommentAsync(ticket.Id, "Discussion must survive concurrent changes.");
+        Assert.That(commentResponse.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        var comment = await commentResponse.Content.ReadFromJsonAsync<CommentResponse>()
+            ?? throw new AssertionException("Comment response was empty.");
+        var update = TicketData.NewTicket("High");
+        update.Title = $"  {update.Title}  ";
+        update.Description = $"  {update.Description}  ";
+
+        var editTask = Api.UpdateAsync(ticket.Id, update);
+        var statusTask = Api.ChangeStatusAsync(ticket.Id, nextStatus);
+        using var edited = await editTask;
+        using var changed = await statusTask;
+        Assert.That(edited.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(changed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        using var response = await Api.GetAsync(ticket.Id);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var saved = await response.Content.ReadFromJsonAsync<TicketResponse>()
+            ?? throw new AssertionException("Ticket response was empty.");
+        using var commentsResponse = await Api.GetCommentsAsync(ticket.Id);
+        Assert.That(commentsResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var comments = await commentsResponse.Content.ReadFromJsonAsync<List<CommentResponse>>()
+            ?? throw new AssertionException("Comments response was empty.");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(saved.Id, Is.EqualTo(ticket.Id));
+            Assert.That(saved.Title, Is.EqualTo(update.Title.Trim()));
+            Assert.That(saved.Description, Is.EqualTo(update.Description.Trim()));
+            Assert.That(saved.Priority, Is.EqualTo("High"));
+            Assert.That(saved.Status, Is.EqualTo(nextStatus));
+            Assert.That(saved.CreatedAt, Is.EqualTo(ticket.CreatedAt));
+            Assert.That(saved.CommentCount, Is.EqualTo(1));
+            Assert.That(comments.Select(item => (item.Id, item.Body, item.CreatedAt)),
+                Is.EqualTo(new[] { (comment.Id, comment.Body, comment.CreatedAt) }));
+        }
+        var database = new TicketDatabase(Settings.DatabaseConnection);
+        Assert.That(await database.GetStatusAsync(ticket.Id), Is.EqualTo(nextStatus));
+        Assert.That(await database.CountCommentsAsync(ticket.Id), Is.EqualTo(1));
+    }
+
     [TestCase(1, 0, "Low")]
     [TestCase(120, 2000, "High")]
     public async Task TicketLengthBoundariesAreAcceptedAndPersisted(int titleLength, int descriptionLength, string priority)
