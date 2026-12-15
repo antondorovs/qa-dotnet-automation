@@ -1052,6 +1052,49 @@ public class TicketApiTests : ApiTest
     }
 
     [Test]
+    public async Task TicketDiscussionsRemainIsolatedAcrossInterleavedComments()
+    {
+        var first = await Data.CreateAsync(TicketData.NewTicket());
+        var second = await Data.CreateAsync(TicketData.NewTicket());
+        var empty = await Data.CreateAsync(TicketData.NewTicket());
+        using var firstResponse = await Api.AddCommentAsync(first.Id, "First ticket: initial notes.");
+        using var secondResponse = await Api.AddCommentAsync(second.Id, "Second ticket: private discussion.");
+        using var followUpResponse = await Api.AddCommentAsync(first.Id, "First ticket: follow-up notes.");
+        Assert.That(firstResponse.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        Assert.That(secondResponse.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        Assert.That(followUpResponse.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        var initial = await firstResponse.Content.ReadFromJsonAsync<CommentResponse>()
+            ?? throw new AssertionException("Initial comment response was empty.");
+        var other = await secondResponse.Content.ReadFromJsonAsync<CommentResponse>()
+            ?? throw new AssertionException("Other comment response was empty.");
+        var followUp = await followUpResponse.Content.ReadFromJsonAsync<CommentResponse>()
+            ?? throw new AssertionException("Follow-up comment response was empty.");
+        var database = new TicketDatabase(Settings.DatabaseConnection);
+        var cases = new[]
+        {
+            (Ticket: first, Comments: new[] { initial, followUp }),
+            (Ticket: second, Comments: new[] { other }),
+            (Ticket: empty, Comments: Array.Empty<CommentResponse>())
+        };
+
+        foreach (var item in cases)
+        {
+            using var response = await Api.GetCommentsAsync(item.Ticket.Id);
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            var comments = await response.Content.ReadFromJsonAsync<List<CommentResponse>>()
+                ?? throw new AssertionException("Comments response was empty.");
+            Assert.That(comments.Select(comment => (comment.Id, comment.Body, comment.CreatedAt)),
+                Is.EquivalentTo(item.Comments.Select(comment => (comment.Id, comment.Body, comment.CreatedAt))));
+            using var ticketResponse = await Api.GetAsync(item.Ticket.Id);
+            Assert.That(ticketResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            var saved = await ticketResponse.Content.ReadFromJsonAsync<TicketResponse>()
+                ?? throw new AssertionException("Ticket response was empty.");
+            Assert.That(saved.CommentCount, Is.EqualTo(item.Comments.Length));
+            Assert.That(await database.CountCommentsAsync(item.Ticket.Id), Is.EqualTo(item.Comments.Length));
+        }
+    }
+
+    [Test]
     public async Task TicketReportsItsCommentCount()
     {
         var ticket = await Data.CreateAsync(TicketData.NewTicket());
