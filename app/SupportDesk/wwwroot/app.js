@@ -160,15 +160,18 @@ async function loadComments(
 }
 
 async function changeStatus(status, button) {
+  const id = currentTicket.id;
+  const requestId = ticketDetailRequestId;
   button.disabled = true;
   try {
-    await request(`/api/tickets/${currentTicket.id}/status`, {
+    await request(`/api/tickets/${id}/status`, {
       method: "PATCH",
       body: JSON.stringify({ status }),
     });
-    await loadDetail(currentTicket.id);
+    if (!isCurrentDetail(id, requestId)) return;
+    await loadDetail(id).catch(showError);
   } catch (error) {
-    showError(error);
+    if (isCurrentDetail(id, requestId)) showError(error);
   } finally {
     button.disabled = false;
   }

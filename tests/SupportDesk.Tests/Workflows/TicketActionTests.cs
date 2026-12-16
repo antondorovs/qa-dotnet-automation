@@ -275,9 +275,11 @@ public class TicketActionTests : UiTest
         await Expect(Page.GetByRole(AriaRole.Alert)).ToBeVisibleAsync();
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public async Task PendingDetailRefreshCannotInterruptEditing(bool fails)
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
+    public async Task PendingStatusOrDetailRefreshCannotInterruptEditing(bool fails, bool pendingStatus)
     {
         var ticket = await Data.CreateAsync(TicketData.NewTicket("Low"));
         await Details.OpenAsync(ticket.Id);
@@ -285,7 +287,8 @@ public class TicketActionTests : UiTest
         var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await Page.RouteAsync($"**/api/tickets/{ticket.Id}", async route =>
+        var path = $"**/api/tickets/{ticket.Id}" + (pendingStatus ? "/status" : "");
+        await Page.RouteAsync(path, async route =>
         {
             var response = await route.FetchAsync();
             held.TrySetResult();
@@ -315,6 +318,28 @@ public class TicketActionTests : UiTest
         {
             release.TrySetResult();
         }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task CurrentStatusActionOrRefreshErrorRemainsVisible(bool refresh)
+    {
+        var ticket = await Data.CreateAsync(TicketData.NewTicket());
+        await Details.OpenAsync(ticket.Id);
+        await Expect(Details.Heading).ToBeVisibleAsync();
+        var path = $"**/api/tickets/{ticket.Id}" + (refresh ? "" : "/status");
+        await Page.RouteAsync(path, route => route.FulfillAsync(new()
+        {
+            Status = 503,
+            ContentType = "application/json",
+            Body = "{\"error\":\"Current status operation failed.\"}"
+        }));
+
+        await Details.StartWorkAsync();
+
+        await Expect(Page.GetByRole(AriaRole.Alert)).ToHaveTextAsync("Current status operation failed.");
+        await Expect(Page.GetByRole(AriaRole.Alert)).ToBeVisibleAsync();
+        await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "Start work" })).ToBeEnabledAsync();
     }
 
     [Test]
