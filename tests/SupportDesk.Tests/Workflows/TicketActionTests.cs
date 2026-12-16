@@ -275,6 +275,48 @@ public class TicketActionTests : UiTest
         await Expect(Page.GetByRole(AriaRole.Alert)).ToBeVisibleAsync();
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task PendingDetailRefreshCannotInterruptEditing(bool fails)
+    {
+        var ticket = await Data.CreateAsync(TicketData.NewTicket("Low"));
+        await Details.OpenAsync(ticket.Id);
+        await Expect(Details.Heading).ToBeVisibleAsync();
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Page.RouteAsync($"**/api/tickets/{ticket.Id}", async route =>
+        {
+            var response = await route.FetchAsync();
+            held.TrySetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            if (fails)
+                await route.FulfillAsync(new() { Status = 503, ContentType = "application/json", Body = "{\"error\":\"Previous refresh failed.\"}" });
+            else
+                await route.FulfillAsync(new() { Response = response });
+            delivered.TrySetResult();
+        });
+        try
+        {
+            await Details.StartWorkAsync();
+            await held.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await Details.EditAsync();
+            await Form.Title.FillAsync("Unsaved editing draft.");
+            release.TrySetResult();
+            await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await Page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+
+            await Expect(Form.Title).ToBeVisibleAsync();
+            await Expect(Form.Title).ToHaveValueAsync("Unsaved editing draft.");
+            await Expect(Details.Heading).ToBeHiddenAsync();
+            await Expect(Page.GetByRole(AriaRole.Alert)).ToBeHiddenAsync();
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
     [Test]
     public async Task StartingWorkPreservesTheCurrentCommentDraft()
     {

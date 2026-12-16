@@ -1,8 +1,8 @@
 # QA .NET Workflows
 
 C# automation for Support Desk: prepare tickets through API, act in the browser,
-verify saved state through API and PostgreSQL. The suite has 97 scenarios:
-62 API, 3 UI and 32 mixed workflows. Chromium is the default browser; tests run sequentially without retries.
+verify saved state through API and PostgreSQL. The suite has 99 scenarios:
+62 API, 3 UI and 34 mixed workflows. Chromium is the default browser; tests run sequentially without retries.
 
 ## Stack and structure
 

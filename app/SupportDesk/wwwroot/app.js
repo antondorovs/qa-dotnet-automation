@@ -85,6 +85,7 @@ async function loadTickets() {
 }
 
 function openForm(ticket = null) {
+  ticketDetailRequestId++;
   editingId = ticket?.id || null;
   byId("form-heading").textContent = ticket ? "Edit ticket" : "New ticket";
   byId("ticket-title").value = ticket?.title || "";
