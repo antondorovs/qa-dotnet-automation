@@ -18,6 +18,42 @@ namespace QaDotnetWorkflows.Tests.Workflows;
 public class TicketActionTests : UiTest
 {
     [Test]
+    public async Task StoredMarkupRemainsLiteralInTicketsAndCommentsAfterReload()
+    {
+        const string image = "<img src=x onerror=\"window.__ticketMarkupExecuted=true\">";
+        const string description = "<svg onload=\"window.__ticketMarkupExecuted=true\"></svg>";
+        var request = TicketData.NewTicket();
+        request.Title = $"Ticket {Guid.NewGuid():N} {image}";
+        request.Description = description;
+        var ticket = await Data.CreateAsync(request);
+        await Tickets.OpenAsync();
+        await Expect(Tickets.TicketLink(ticket.Title)).ToBeVisibleAsync();
+        await Expect(Page.Locator("#ticket-rows img")).ToHaveCountAsync(0);
+        Assert.That(await Page.EvaluateAsync<bool>("() => window.__ticketMarkupExecuted === true"), Is.False);
+
+        await Tickets.TicketLink(ticket.Title).ClickAsync();
+        await Expect(Details.Heading).ToHaveTextAsync(ticket.Title);
+        await Expect(Details.Description).ToHaveTextAsync(description);
+        await Details.AddCommentAsync(image);
+        await Expect(Details.Comments).ToHaveTextAsync(new[] { image });
+        await Expect(Page.Locator("#detail-title img, #detail-description svg, #comments img")).ToHaveCountAsync(0);
+        Assert.That(await Page.EvaluateAsync<bool>("() => window.__ticketMarkupExecuted === true"), Is.False);
+
+        await Page.ReloadAsync();
+
+        await Expect(Details.Heading).ToHaveTextAsync(ticket.Title);
+        await Expect(Details.Description).ToHaveTextAsync(description);
+        await Expect(Details.Comments).ToHaveTextAsync(new[] { image });
+        await Expect(Page.Locator("#detail-title img, #detail-description svg, #comments img")).ToHaveCountAsync(0);
+        Assert.That(await Page.EvaluateAsync<bool>("() => window.__ticketMarkupExecuted === true"), Is.False);
+        using var response = await Api.GetCommentsAsync(ticket.Id);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var comments = await response.Content.ReadFromJsonAsync<List<CommentResponse>>()
+            ?? throw new AssertionException("Comments response was empty.");
+        Assert.That(comments.Select(comment => comment.Body), Is.EqualTo(new[] { image }));
+    }
+
+    [Test]
     public async Task PriorityChangedInUiIsReturnedByApi()
     {
         var request = TicketData.NewTicket("Low");
